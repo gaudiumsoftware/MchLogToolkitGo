@@ -235,6 +235,26 @@ func TestInitializeMchLog(t *testing.T) {
 	}
 }
 
+// Reinicializar o logger não pode disputar a variável do canal com a goroutine da
+// inicialização anterior. Com o subject já no mapa, o LogSubject não passa pelo canal,
+// e nada ordena a leitura do canal pela goroutine antiga e a gravação da próxima
+// inicialização: é o caso que o -race acusa nos serviços que reinicializam nos testes.
+func TestInitializeMchLogReinitialization(t *testing.T) {
+	assert := _assert.New(t)
+
+	basePath := t.TempDir()
+	subject := uniqueSubject("reinit")
+
+	for range 20 {
+		InitializeMchLog(basePath)
+		MchLog.LogSubject(subject, map[string]any{"chave": "valor"}, nil)
+		// Dá à goroutine recém-criada a chance de começar o laço antes da próxima inicialização.
+		time.Sleep(time.Millisecond)
+	}
+
+	assert.Len(readLogLines(t, expectedFileName(basePath, subject)), 20)
+}
+
 func TestGetFileNameFromStreamName(t *testing.T) {
 	assert := _assert.New(t)
 
