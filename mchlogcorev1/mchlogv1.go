@@ -104,7 +104,10 @@ var MchLog LogType
 // InitializeMchLog inicia os procedimentos para persistir
 // logs em arquivo pelo objeto MchLog.
 func InitializeMchLog(path string) {
-	_chLog = make(chan fileStreamType)
+	// A goroutine percorre o canal desta inicialização por uma cópia local: lendo a
+	// variável global, ela disputaria a gravação de uma reinicialização seguinte.
+	chLog := make(chan fileStreamType)
+	_chLog = chLog
 	zerolog.TimestampFieldName = ccLogDataHora
 	zerolog.TimeFieldFormat = "2006-01-02 15:04:05"
 
@@ -117,7 +120,7 @@ func InitializeMchLog(path string) {
 	MchLog.ip = getLocalIP()
 
 	go func() {
-		for filestream := range _chLog {
+		for filestream := range chLog {
 			var fileLog fileLogType
 			var ok bool
 			var obj any
