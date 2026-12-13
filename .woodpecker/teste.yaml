@@ -1,0 +1,13 @@
+# Equivale a .github/workflows/unit-tests.yml (só pull_request no original).
+# Diferença de escopo: `./...` roda os testes de todos os subpacotes; o original
+# rodava só o pacote raiz. Testes de subpacote que nunca rodavam no CI passam a rodar.
+# O push foi acrescentado para a branch principal e a dev também ficarem cobertas.
+when:
+  - event: [push, pull_request]
+
+steps:
+  - name: testes
+    image: golang:1.22.12 # mesma série 1.22.x do original; go.mod declara 1.22.1
+    commands:
+      - go mod download && go mod tidy
+      - go test -cover -v ./...
