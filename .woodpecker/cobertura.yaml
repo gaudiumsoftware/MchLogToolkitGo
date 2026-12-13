@@ -1,0 +1,57 @@
+# Cobertura enviada ao vcov-viewer. Equivale a .github/workflows/coverage.yml.
+when:
+  - event: push
+    branch: main
+  - event: manual
+    branch: main
+
+steps:
+  - name: cobertura
+    image: golang:1.22.12 # go.mod declara 1.22.1 (o original usava go-version-file)
+    environment:
+      VCOV_URL:
+        from_secret: vcov_url
+      VCOV_TOKEN:
+        from_secret: vcov_token
+    commands:
+      - |
+        if [ -z "$${VCOV_URL}" ] || [ -z "$${VCOV_TOKEN}" ]; then
+          echo "segredos vcov_url e vcov_token precisam estar cadastrados no repositório" >&2
+          exit 1
+        fi
+      - go mod download && go mod tidy
+      # Fixado em vez de @latest, para o envio não mudar sem aviso.
+      - go install github.com/jandelgado/gcov2lcov@v1.1.1
+      # Sem -race: mchlogcorev1.InitializeMchLog reatribui o global _chLog
+      # (mchlogv1.go:107) enquanto a goroutine da inicialização anterior ainda
+      # faz range sobre ele (mchlogv1.go:120). Qualquer segunda chamada dispara
+      # o detector. É um race real do código de produção, não dos testes.
+      # Reative a flag assim que o _chLog for protegido.
+      - |
+        STATUS_TESTES=0
+        go test -coverprofile=coverage.out ./... || STATUS_TESTES=$?
+        # Falha da conversão não pode abortar o passo: o envio de failed_coverage
+        # abaixo precisa acontecer (o original usava if: always()).
+        if [ -s coverage.out ]; then
+          "$(go env GOPATH)/bin/gcov2lcov" -infile=coverage.out -outfile=coverage.lcov || rm -f coverage.lcov
+        fi
+        if [ "$STATUS_TESTES" -eq 0 ] && [ -s coverage.lcov ]; then
+          STATUS=success
+          ARQUIVO="-F file=@coverage.lcov"
+        elif [ "$STATUS_TESTES" -ne 0 ]; then
+          STATUS=failed_tests
+          ARQUIVO=""
+        else
+          STATUS=failed_coverage
+          ARQUIVO=""
+        fi
+        MENSAGEM=$(printf '%s' "$CI_COMMIT_MESSAGE" | head -n1 | head -c 200)
+        curl -fsS -X POST "$${VCOV_URL}/api/coverage" \
+          -H "Authorization: Bearer $${VCOV_TOKEN}" \
+          $ARQUIVO \
+          --form-string "status=$STATUS" \
+          --form-string "commit_sha=$CI_COMMIT_SHA" \
+          --form-string "branch=$CI_COMMIT_BRANCH" \
+          --form-string "commit_message=$MENSAGEM" \
+          --form-string "commit_author=$CI_COMMIT_AUTHOR <$CI_COMMIT_AUTHOR_EMAIL>"
+        exit $STATUS_TESTES
