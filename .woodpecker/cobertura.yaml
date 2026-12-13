@@ -30,8 +30,10 @@ steps:
       - |
         STATUS_TESTES=0
         go test -coverprofile=coverage.out ./... || STATUS_TESTES=$?
+        # Falha da conversão não pode abortar o passo: o envio de failed_coverage
+        # abaixo precisa acontecer (o original usava if: always()).
         if [ -s coverage.out ]; then
-          "$(go env GOPATH)/bin/gcov2lcov" -infile=coverage.out -outfile=coverage.lcov
+          "$(go env GOPATH)/bin/gcov2lcov" -infile=coverage.out -outfile=coverage.lcov || rm -f coverage.lcov
         fi
         if [ "$STATUS_TESTES" -eq 0 ] && [ -s coverage.lcov ]; then
           STATUS=success
