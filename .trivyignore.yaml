@@ -1,0 +1,12 @@
+# Registro de ACEITE FORMAL DE RISCO do Trivy (Vela 7.1, 7.2, 4.1).
+#
+# Regras:
+#  - Só entra aqui o que tem referência (ticket/pendência) e aprovação de AppSec.
+#  - "statement": justificativa, mitigação, referência e aprovador.
+#  - "expired_at" é obrigatório (máx. 90 dias). Vencido, o achado volta a
+#    bloquear a esteira automaticamente.
+#  - Restrinja por "paths"; nunca aceite para o repositório inteiro.
+
+vulnerabilities: []
+
+misconfigurations: []

@@ -1,0 +1,131 @@
+# =============================================================================
+# Esteira de segurança padrão — Woodpecker CI 3.x
+#   gitleaks  -> segredos no histórico Git          (Vela 3.9)
+#   semgrep   -> SAST (PHP, Go, Dockerfile, OWASP)  (Vela 16.4, 16.1)
+#   trivy     -> SCA de dependências + misconfig    (Vela 16.2, 16.4, 7.1, 7.2, 4.1)
+#   sbom      -> SBOM CycloneDX (push/tag/manual)   (Vela 16.2)
+#
+# Fonte única: modelo da esteira de segurança da Gaudium (igual ao apiproxy).
+# Ajustes deste repo: push em [main, dev]; SBOM em /tmp. Mudanças passam por revisão de AppSec.
+#
+# Atenção: o Woodpecker substitui ${VAR} e $VAR do YAML ANTES de rodar.
+# Variáveis de shell dentro de "commands" precisam de $$ (ex.: $$IGNORE).
+# =============================================================================
+
+when:
+  - event: pull_request
+  - event: push
+    branch: [main, dev]
+  - event: [tag, manual]
+  - event: cron
+    cron: security-nightly
+
+# Histórico completo e sem clone parcial: o gitleaks varre todos os commits.
+# (Clone parcial buscaria objetos sob demanda e falharia sem credencial.)
+clone:
+  - name: git
+    image: docker.io/woodpeckerci/plugin-git:2.10.0
+    settings:
+      partial: false
+      depth: 0
+
+steps:
+  # ---------------------------------------------------------------------------
+  # Segredos — bloqueia sempre. Achados são exibidos MASCARADOS (--redact).
+  # Segredo encontrado = segredo comprometido: revogar/rotacionar primeiro,
+  # depois tratar o histórico. Ver INCIDENT_RUNBOOK.
+  # ---------------------------------------------------------------------------
+  - name: gitleaks
+    image: docker.io/zricethezav/gitleaks:v8.30.1
+    depends_on: []
+    backend_options:
+      docker:
+        user: "65534:65534"
+    environment:
+      HOME: /tmp
+    commands:
+      - git config --global --add safe.directory "$${CI_WORKSPACE}"
+      - |
+        BASELINE=""
+        if [ -f .gitleaks-baseline.json ]; then
+          BASELINE="--baseline-path .gitleaks-baseline.json"
+        fi
+        gitleaks git . --redact --verbose --no-banner --exit-code 1 $$BASELINE
+
+  # ---------------------------------------------------------------------------
+  # SAST — bloqueia achados de severidade ERROR.
+  # --metrics=off: não envia telemetria ao fornecedor (dados internos).
+  # ---------------------------------------------------------------------------
+  - name: semgrep
+    image: docker.io/semgrep/semgrep:1.187.0
+    depends_on: []
+    backend_options:
+      docker:
+        user: "65534:65534"
+    environment:
+      HOME: /tmp
+    commands:
+      - >-
+        semgrep scan
+        --config p/php
+        --config p/golang
+        --config p/owasp-top-ten
+        --config p/dockerfile
+        --metrics=off
+        --disable-version-check
+        --severity=ERROR
+        --error
+        --jobs=2
+        .
+
+  # ---------------------------------------------------------------------------
+  # SCA + misconfiguração (composer.lock, go.sum, Dockerfile, Terraform...).
+  # Bloqueia HIGH/CRITICAL. Inclui o check de Dockerfile com USER root
+  # (check DS-0002, guardrail da pendência P-007).
+  # Telemetria e checagem de versão desligadas: nada sai além do download do DB.
+  # Exceções só via .trivyignore.yaml com justificativa e data de expiração.
+  # ---------------------------------------------------------------------------
+  - name: trivy
+    image: docker.io/aquasec/trivy:0.77.0
+    depends_on: []
+    backend_options:
+      docker:
+        user: "65534:65534"
+    environment:
+      HOME: /tmp
+      TRIVY_CACHE_DIR: /tmp/trivy-cache
+      TRIVY_NO_PROGRESS: "true"
+      TRIVY_DISABLE_TELEMETRY: "true"
+      TRIVY_SKIP_VERSION_CHECK: "true"
+    commands:
+      - |
+        IGNORE=""
+        if [ -f .trivyignore.yaml ]; then
+          IGNORE="--ignorefile .trivyignore.yaml"
+        fi
+        trivy fs . --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 $$IGNORE
+
+  # ---------------------------------------------------------------------------
+  # SBOM CycloneDX — evidência do inventário de dependências (16.2).
+  # Não roda em PR. Gravado em /tmp: o workspace pertence ao root e o UID
+  # 65534 não escreve nele (ver o chmod do teste.yaml). A persistência (upload
+  # para S3) entra em PR próprio; por ora o log registra hash e tamanho.
+  # ---------------------------------------------------------------------------
+  - name: sbom
+    image: docker.io/aquasec/trivy:0.77.0
+    depends_on: []
+    when:
+      - event: [push, tag, manual]
+    backend_options:
+      docker:
+        user: "65534:65534"
+    environment:
+      HOME: /tmp
+      TRIVY_CACHE_DIR: /tmp/trivy-cache
+      TRIVY_NO_PROGRESS: "true"
+      TRIVY_DISABLE_TELEMETRY: "true"
+      TRIVY_SKIP_VERSION_CHECK: "true"
+    commands:
+      - trivy fs . --format cyclonedx --output /tmp/sbom.cdx.json
+      - sha256sum /tmp/sbom.cdx.json
+      - wc -c /tmp/sbom.cdx.json

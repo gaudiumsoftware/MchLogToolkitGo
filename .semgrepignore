@@ -1,0 +1,19 @@
+# Caminhos fora do SAST (Vela 16.4). Alterações exigem aprovação de AppSec.
+# Um .semgrepignore próprio substitui a lista padrão do Semgrep, por isso ela
+# está reproduzida aqui.
+
+:include .gitignore
+
+# Código de terceiros e artefatos
+vendor/
+node_modules/
+build/
+dist/
+.security-reports/
+*.min.js
+
+# Testes e fixtures
+test/
+tests/
+testdata/
+*_test.go
